@@ -148,11 +148,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .pl-head h2 { margin: 0; font-size: 22px; }
 .pl-head p { margin: 4px 0 14px; color: var(--muted); font-size: 14px; }
 .pl-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pl-actions [data-act="pl-pick"] { grid-column: 1 / -1; }
 .pl-edit-tools { display: flex; gap: 10px; padding: 16px; justify-content: center; }
 
 /* ---------- ミニプレーヤー ---------- */
 .mini { padding: 8px 8px 0; }
 .mini-video { width: min(100%, calc(30dvh * 16 / 9)); aspect-ratio: 16 / 9; min-height: 200px; margin: 0 auto 6px; border-radius: 10px; background: #000; }
+.mini-fold { display: flex; flex-direction: column; align-items: center; height: 30px; margin: -4px auto 2px; width: min(100%, 240px); color: var(--faint); touch-action: none; cursor: grab; }
+.mini-fold .grabber { position: static; margin: 4px 0 0; }
+.mini-fold .ic { width: 18px; height: 18px; margin-top: -1px; }
+.mini-fold small { display: none; }
+.mini-video { transition: transform .15s, opacity .15s; }
 .mini-row { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 6px; border-radius: 12px; background: var(--surface-2); min-height: 56px; }
 .mini-text { flex: 1; min-width: 0; }
 .mini-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -301,3 +307,17 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .full { left: 50%; right: auto; width: 100%; margin-left: -240px; }
   body { background: #08080a; }
 }
+
+/* ---------- 曲を選んでまとめて追加 ---------- */
+.pick-search { margin-bottom: 8px; }
+.pick-list { border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.pick-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+.pick-row:last-child { border-bottom: 0; }
+.pick-row[disabled] { opacity: .45; }
+.pick-row.on { background: var(--accent-soft); }
+.pick-check { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--faint); display: inline-flex; align-items: center; justify-content: center; color: var(--accent-ink); }
+.pick-check .ic { width: 16px; height: 16px; }
+.pick-row.on .pick-check { background: var(--accent); border-color: var(--accent); }
+.pick-row[disabled] .pick-check { border-color: var(--muted); color: var(--muted); }
+.pick-bar { position: sticky; bottom: calc(-16px - var(--safe-b)); z-index: 2; display: flex; gap: 10px; margin: 0 -16px calc(-16px - var(--safe-b)); padding: 12px 16px calc(var(--safe-b) + 16px); background: var(--surface); box-shadow: 0 -8px 16px rgba(0,0,0,.35); }
+.pick-bar .btn { flex: 1; }

@@ -150,6 +150,16 @@ export class Library extends EventTarget {
     this.changed();
     return true;
   }
+  /** まとめて追加（入っている曲は飛ばす）。足した数を返す。保存は1回 */
+  addManyToPlaylist(plId, ids) {
+    const pl = this.playlistById(plId);
+    if (!pl) return 0;
+    const add = ids.filter((id, i) => this.byId.has(id) && !pl.trackIds.includes(id) && ids.indexOf(id) === i);
+    if (!add.length) return 0;
+    pl.trackIds.push(...add);
+    this.changed();
+    return add.length;
+  }
   removeFromPlaylist(plId, index) {
     const pl = this.playlistById(plId);
     if (!pl) return;

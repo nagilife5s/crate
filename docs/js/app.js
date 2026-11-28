@@ -20,6 +20,7 @@ const ui = {
   query: '',
   filter: 'all',       // all | file | youtube
   fullOpen: false,
+  ytFolded: false,     // YouTube の小窓を畳んだ（そのあいだは一時停止）
   queueOpen: false,
   loaded: false,
   booted: false,
@@ -165,11 +166,12 @@ function renderPlaylistDetail() {
       <p>${ts.length}曲${ts.length ? ' ・ ' + totalMin(ts) : ''}</p>
       ${ui.edit ? '' : `<div class="pl-actions">
         <button class="btn primary" data-act="pl-play" ${ts.length ? '' : 'disabled'}>${ic('play')}再生</button>
-        <button class="btn" data-act="pl-shuffle" ${ts.length ? '' : 'disabled'}>${ic('shuffle')}シャッフル</button></div>`}
+        <button class="btn" data-act="pl-shuffle" ${ts.length ? '' : 'disabled'}>${ic('shuffle')}シャッフル</button>
+        <button class="btn" data-act="pl-pick">${ic('plus')}曲を追加</button></div>`}
     </div>`;
   const body = ts.length
     ? `<div class="${ui.edit ? 'reorder-list' : ''}">${ts.map((t, i) => rowHTML(t, i, { ctx: 'pl', edit: ui.edit })).join('')}</div>`
-    : `<div class="empty"><b>まだ曲がありません</b>ライブラリの曲の ⋯ から「プレイリストに追加」で入れられます<br><button class="btn" data-act="tab" data-tab="library">ライブラリへ</button></div>`;
+    : `<div class="empty"><b>まだ曲がありません</b>ライブラリから選んで、まとめて入れられます<br><button class="btn primary" data-act="pl-pick">${ic('plus')}曲を選んで追加</button></div>`;
   const tools = ui.edit ? `<div class="pl-edit-tools">
       <button class="btn" data-act="pl-rename">${ic('edit')}名前を変更</button>
       <button class="btn danger" data-act="pl-delete">${ic('trash')}削除</button></div>` : '';
@@ -185,12 +187,13 @@ function renderMini() {
   const waiting = player.status === 'waiting';
   const yt = t.kind === 'youtube';
   mini.className = 'mini' + (waiting ? ' waiting' : '');
-  mini.innerHTML = `${yt ? '<div id="mini-video" class="mini-video"></div>' : ''}
+  const showVideo = yt && !ui.ytFolded;
+  mini.innerHTML = `${showVideo ? `<div class="mini-fold" id="mini-fold" role="button" aria-label="動画を畳む（一時停止）"><span class="grabber"></span>${ic('down')}<small>下にスワイプで畳む</small></div><div id="mini-video" class="mini-video"></div>` : ''}
     <div class="mini-row" data-act="${waiting ? 'resume' : 'full-open'}">
       <div class="thumb sm">${thumbHTML(t)}</div>
       <div class="mini-text">
         <div class="mini-title">${waiting ? '▶ タップで続きを再生' : esc(t.title)}</div>
-        <div class="mini-sub">${waiting ? esc(t.title) + (yt ? '（YouTube）' : '') : esc(t.artist || '')}</div>
+        <div class="mini-sub">${waiting ? esc(t.title) + (yt ? '（YouTube）' : '') : (yt && ui.ytFolded ? '動画を畳み中・▶で再開' : esc(t.artist || ''))}</div>
       </div>
       <button class="icon-btn" data-act="toggle" aria-label="再生・一時停止">${playIconHTML()}</button>
       <button class="icon-btn" data-act="next" aria-label="次の曲">${ic('next')}</button>
@@ -418,6 +421,93 @@ function addToPlaylistSheet(t) {
   actionSheet({ title: 'プレイリストに追加', sub: t.title, items });
 }
 
+// ---- YouTube の小窓を畳む（下にスワイプ、または取っ手をタップ）。畳むと一時停止 ----
+function foldYT() {
+  if (!player.current || player.current.kind !== 'youtube') return;
+  player.pause();
+  ui.ytFolded = true;
+  renderMini();
+  followYT(100);
+}
+(() => {
+  const mini = $('#mini');
+  let sy = null, dy = 0;
+  mini.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('#mini-fold')) return;
+    sy = e.clientY; dy = 0;
+    e.target.closest('#mini-fold').setPointerCapture(e.pointerId);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (sy == null) return;
+    dy = Math.max(0, e.clientY - sy);
+    const v = $('#mini-video');
+    if (v) { v.style.transform = `translateY(${dy}px)`; v.style.opacity = String(Math.max(0.3, 1 - dy / 200)); }
+    positionYT();
+  });
+  const end = () => {
+    if (sy == null) return;
+    sy = null;
+    const v = $('#mini-video');
+    if (v) { v.style.transform = ''; v.style.opacity = ''; }
+    if (dy > 40 || dy < 6) foldYT(); else followYT(200); // 少し下げる or タップで畳む
+  };
+  // 指が動画（iframe）の上に乗っても終わりを取りこぼさないよう、window でも受ける
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  mini.addEventListener('lostpointercapture', end);
+})();
+
+// ---- プレイリストに、ライブラリから曲を選んでまとめて追加 ----
+function pickTracksSheet(plId) {
+  const pl = lib.playlistById(plId);
+  if (!pl) return;
+  const inPl = new Set(pl.trackIds);
+  const picked = new Set();
+  let q = '';
+  openSheet({
+    title: '曲を追加',
+    sub: pl.name,
+    html: `<div class="pick-search search">${ic('search')}<input id="pick-q" type="search" placeholder="曲名・アーティストで探す" autocomplete="off"></div>
+      <div class="pick-list" id="pick-list"></div>
+      <div class="pick-bar"><button class="btn" data-close>キャンセル</button><button class="btn primary" id="pick-ok" disabled>追加</button></div>`,
+    onMount(el, close) {
+      const list = el.querySelector('#pick-list');
+      const ok = el.querySelector('#pick-ok');
+      const draw = () => {
+        const nq = norm(q);
+        const ts = lib.tracks.filter((t) => !nq || norm(t.title + ' ' + (t.artist || '')).includes(nq));
+        list.innerHTML = ts.length ? ts.map((t) => {
+          const has = inPl.has(t.id), on = picked.has(t.id);
+          return `<button class="pick-row ${on ? 'on' : ''}" data-pick="${t.id}" ${has ? 'disabled' : ''}>
+            <span class="pick-check">${on || has ? ic('check') : ''}</span>
+            <div class="thumb sm">${thumbHTML(t)}</div>
+            <div class="row-main"><div class="row-title">${esc(t.title)}</div>
+              <div class="row-sub">${kindTag(t)}<span>${has ? '追加済み' : esc(t.artist || '')}</span></div></div></button>`;
+        }).join('') : '<div class="empty" style="padding:24px">見つかりません</div>';
+        ok.disabled = !picked.size;
+        ok.textContent = picked.size ? `${picked.size}曲を追加` : '追加';
+      };
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (!b || b.disabled) return;
+        const id = b.dataset.pick;
+        picked.has(id) ? picked.delete(id) : picked.add(id);
+        draw();
+      });
+      el.querySelector('#pick-q').addEventListener('input', (e) => { q = e.target.value; draw(); });
+      ok.addEventListener('click', () => {
+        // 選んだ順ではなく、ライブラリの並び順で入れる
+        const ids = lib.tracks.map((t) => t.id).filter((id) => picked.has(id));
+        const snap = lib.snapshot();
+        const n = lib.addManyToPlaylist(plId, ids);
+        close();
+        toast(`「${pl.name}」に ${n} 曲追加しました`, { action: '元に戻す', onAction: () => lib.restore(snap) });
+      });
+      draw();
+    },
+  });
+}
+
 function editYtSheet(t) {
   openSheet({
     title: '曲名・アーティストを直す',
@@ -556,7 +646,13 @@ const actions = {
   more: (b) => { const t = lib.trackById(b.dataset.id); if (t) trackMenu(t, { ctx: b.dataset.ctx, index: +b.dataset.index }); },
   'open-pl': (b) => { ui.plId = b.dataset.id; ui.edit = false; renderAll({ fresh: true }); main.scrollTop = 0; },
   back: () => { ui.plId = null; ui.edit = false; renderAll({ fresh: true }); },
-  'pl-new': () => promptSheet({ title: '新しいプレイリスト', label: '名前', okLabel: '作る', onOk: (n) => { lib.createPlaylist(n); toast('作りました'); } }),
+  'pl-new': () => promptSheet({ title: '新しいプレイリスト', label: '名前', okLabel: '作って曲を選ぶ', onOk: (n) => {
+    const pl = lib.createPlaylist(n);
+    ui.plId = pl.id; ui.edit = false;
+    renderAll({ fresh: true });
+    setTimeout(() => pickTracksSheet(pl.id), 320); // 名前のシートが閉じてから開く
+  } }),
+  'pl-pick': () => ui.plId && pickTracksSheet(ui.plId),
   'pl-play': () => { const pl = lib.playlistById(ui.plId); pl && player.playAll(lib.playlistTracks(pl).map((t) => t.id), pl.name, 'pl:' + pl.id, { shuffle: false }); },
   'pl-shuffle': () => { const pl = lib.playlistById(ui.plId); pl && player.playAll(lib.playlistTracks(pl).map((t) => t.id), pl.name, 'pl:' + pl.id, { shuffle: true }); },
   'pl-edit': () => { ui.edit = !ui.edit; renderAll({ fresh: true }); },
@@ -579,7 +675,7 @@ const actions = {
   settings: () => settingsSheet(),
   'full-open': () => openFull(),
   'full-close': () => closeFull(),
-  toggle: () => player.toggle(),
+  toggle: () => { ui.ytFolded = false; player.toggle(); },
   resume: () => player.resume(),
   next: () => player.next(),
   prev: () => player.prev(),
@@ -636,6 +732,10 @@ window.addEventListener('crate:unauthorized', () => {
 player.addEventListener('change', () => {
   if (!ui.loaded) return;
   if (!player.current && ui.fullOpen) ui.fullOpen = false;
+  // 畳んでいても、鳴り出したら（次の曲・フル画面からの再生など）動画を戻す。規約上、再生中の動画は隠せない
+  const curId = player.current?.id;
+  if (curId !== ui.lastCurId || ['playing', 'loading', 'waiting'].includes(player.status)) ui.ytFolded = false;
+  ui.lastCurId = curId;
   renderMini(); renderFull();
   if (ui.tab === 'library' && !ui.plId) renderLibList(); else if (ui.plId && !ui.edit) renderPlaylistDetail();
   followYT(60);
